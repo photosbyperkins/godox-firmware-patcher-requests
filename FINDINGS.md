@@ -5,7 +5,7 @@
 > All findings and patches in this document are derived strictly from static reverse engineering of the official `AD200 V2.6.dfu` image (`SHA-256: aafad9dc8fc739c1681ad473366bdd10b36ffa1fac91737218f0cf133a1b4af2`) without physical hardware testing.
 
 ## Status Legend
-* ✅ **Verified in code:** Confirmed directly from ARM Cortex-M0 instruction decoding, literal pools, and peripheral register configurations in [`AD200/disasm/AD200_V2.6.asm`](AD200/disasm/AD200_V2.6.asm).
+* ✅ **Verified in code:** Confirmed directly from ARM Cortex-M0 instruction decoding, literal pools, and peripheral register configurations in [`AD200/disasm/AD200_V2.6.asm`](AD200/disasm/AD200_V2.6.asm). That listing is code-only; to see raw bytes and data tables (fonts, heat tables), make a complete one from your own `.dfu` with `python tools/disasm.py AD200 --full`.
 * 🔶 **Partial / Inferred:** Supported by firmware structure or official Godox documentation, without physical bench probing.
 * ⚠️ **Unverified on hardware:** Not yet tested on a physical AD200 unit.
 
@@ -36,11 +36,11 @@ Unlike newer Godox Pro II strobes (which use raw or XOR/ciphered `.bin` files fl
 
 | Component | Value / Address | Evidence in `AD200_V2.6.asm` | Status |
 |---|---|---|---|
-| **MCU Family** | **STM32L0xx** (ARM Cortex-M0+, Thumb / ARMv6-M) | Vector table at `0x08003000` (`38 07 00 20 d9 30 00 08 ...`), STM32L0 IOPORT peripheral base addresses (`GPIOA = 0x50000000`, `GPIOB = 0x50000400`, `GPIOC = 0x50000800`, `GPIOD = 0x50000C00`, `GPIOH = 0x50001C00`), `TIM21 = 0x40010800`, `TIM22 = 0x40011400`, and internal Data EEPROM at `0x08080000` (`fn_08005008` / `fn_08005020`) | ✅ |
+| **MCU Family** | **STM32L0xx** (ARM Cortex-M0+, Thumb / ARMv6-M) | Vector table at `0x08003000` (`38 07 00 20 d9 30 00 08 ...`), STM32L0 IOPORT peripheral base addresses (`GPIOA = 0x50000000`, `GPIOB = 0x50000400`, `GPIOC = 0x50000800`, `GPIOD = 0x50000C00`, `GPIOH = 0x50001C00`), `TIM21 = 0x40010800`, `TIM22 = 0x40011400`, and internal Data EEPROM at `0x08080000` (read by `fn_0800500c`, written by `fn_08005018`) | ✅ |
 | **Bootloader Partition** | `0x08000000`–`0x08002FFF` (`12 KB`) | Application vector table starts at `0x08003000`; `SystemInit` (`fn_0800b4cc` at `0x0800B506`–`0x0800B50A`) writes `0x08003000` directly to the Cortex-M0+ `SCB->VTOR` register (`0xE000ED08`) | ✅ |
 | **System Clock (`HCLK`)** | **16.0 MHz (`HSI16`)** | `SystemClock_Config` (`fn_0800b434` at `0x0800B434`–`0x0800B494`) sets `PWR_REGULATOR_VOLTAGE_SCALE1` (`0x40007000`), enables `HSI16` (`16.0 MHz`) and `LSI`, and selects `RCC_SYSCLKSOURCE_HSI` with `AHB`/`APB1`/`APB2` dividers = `1` | ✅ |
 | **Hardware Tick (`TIM2`)** | **200 µs (5.0 kHz)** | `fn_08008f44` (`0x08008F44`–`0x08008F8C`) initializes `TIM2` (`0x40000000`, handle `0x20000104`) with `Prescaler = 15` ($\div 16 \rightarrow 1\,\text{MHz}$) and `Period = 199` (`0xC7`, $\div 200 \rightarrow 200\,\mu\text{s}$) | ✅ |
-| **Main-Loop Pace** | **5.0 ms (200 Hz)** | `TIM2_IRQHandler` (`fn_0800b5cc` $\rightarrow$ `HAL_TIM_IRQHandler` `fn_08006fdc` $\rightarrow$ `HAL_TIM_PeriodElapsedCallback` `fn_0800b800`) increments `[0x20000008]`; at `25` (`0x19` at `0x0800B80A`), it resets `[0x20000008] = 0` and sets `[0x20000009] = 1` ($200\,\mu\text{s} \times 25 = 5.0\,\text{ms}$). `main` (`0x0800C2FA`) waits for `[0x20000009] == 1` before running each main-loop pass | ✅ |
+| **Main-Loop Pace** | **5.0 ms (200 Hz)** | `TIM2_IRQHandler` (`fn_0800b5cc`) calls `HAL_TIM_IRQHandler` (`fn_080076c0`) and then `fn_0800b800`, which increments `[0x20000008]`; at `25` (`0x19` at `0x0800B80A`), it resets `[0x20000008] = 0` and sets `[0x20000009] = 1` ($200\,\mu\text{s} \times 25 = 5.0\,\text{ms}$). `main` (`0x0800C2FA`) waits for `[0x20000009] == 1` before running each main-loop pass | ✅ |
 | **Thermal & Shot-Counter Step** | **0.100 s (100 ms / 10 Hz)** | `fn_08007ad4` (`0x08007ADA`–`0x08007AE6`, counter `[0x200000CD]`, `cmp r0, #0x14; blo`) divides the 5.0 ms main-loop pass by `20` (`100 ms`); `fn_08009720` (`0x0800973E`–`0x0800974C`, counter `[0x200000E7]`, `cmp r1, #0x14; bls`) divides by `21` (`105 ms`) | ✅ |
 
 ---
@@ -54,7 +54,7 @@ Unlike newer Godox Pro II strobes (which use raw or XOR/ciphered `.bin` files fl
 | **0** | `ADC_IN3` (`PA3`) | `[0x20000024]` (`[0x20000008,#0x1C]`) | **Flash Head ID Resistor:** Read by `fn_08005574` (`0x08005574`) $\rightarrow$ `fn_0800595c` (`0x0800595C`) to classify the attached head into `[0x2000000A]` (`0..6`) | ✅ |
 | **1** | `ADC_IN10` (`PC0`) | `[0x20000016]` (`[0x20000008,#0x0E]`) | **Battery Voltage Sense:** Read by `fn_080036bc` (`0x080036BC`) and `fn_080038ac` (`0x080038AC`, low-battery shutoff below `0x26C = 620`, battery bar thresholds `770 / 728 / 685`) | ✅ |
 | **2** | **`ADC_IN11` (`PC1`)** | **`[0x20000022]`** (`[0x20000008,#0x1A]`) | **Physical NTC Thermistor Sense (biased by `PC3` HIGH in `fn_08009720`):** Read **exclusively** by **`fn_080096b4`** (`0x080096B4`) to detect `E0` (open sensor) and `E2` / over-temperature lockout (`[0x200000E8]`) | ✅ |
-| **3** | `ADC_IN12` (`PC2`) | `[0x20000020]` (`[0x20000008,#0x18]`) | **HV Capacitor Voltage Sense:** Copied by `fn_0800569c` to `[0x20000080]`; monitored by `fn_080040b4` (`E1` under-charge check) and charge controller `fn_080052e4` | ✅ |
+| **3** | `ADC_IN12` (`PC2`) | `[0x20000020]` (`[0x20000008,#0x18]`) | **HV Capacitor Voltage Sense:** Copied by `fn_0800569c` to `[0x20000080]`; monitored by `fn_080040b4` (`E1` under-charge check) and read by `fn_080052c4` (`0x080052FC`), which works out `[0x2000008E]` from it and the power setting | ✅ |
 | **4** | `ADC_IN17` (`VREFINT`) | *(sorted in `0x2000033C`, not stored)* | Internal reference voltage channel | ✅ |
 
 ---
@@ -64,15 +64,15 @@ Unlike newer Godox Pro II strobes (which use raw or XOR/ciphered `.bin` files fl
 ### 4.1 How Error Codes Are Evaluated (`fn_08005274`) and Rendered (`0x0800872C`)
 Every 5.0 ms main-loop pass (`fn_0800864c` at `0x08008728`), the firmware calls **`fn_08005274`** (`0x08005274`–`0x080052AA`), which updates the active error byte at **`[0x20000006]`** (`[r0,#4]` where `r0 = 0x20000002`).
 
-When `[0x20000006] != 0`, `fn_0800864c` (`0x0800872C`–`0x08008747`) suppresses the normal mode UI and calls `fn_080085e0` (`0x080085E0`) to draw **`E`** (`0x0E`) at digit `0x10` followed by the lower nibble (`[0x20000006] & 0x0F`) at digit `0x12` on the 7-segment LCD, while `fn_08009648` sounds the error beep pattern.
+When `[0x20000006] != 0`, `fn_0800864c` (`0x0800872C`–`0x08008747`) suppresses the normal mode UI and calls `fn_080085e0` (`0x080085E0`) to draw **`E`** (`0x0E`) at digit `0x10` followed by the lower nibble (`[0x20000006] & 0x0F`) at digit `0x12` on the 7-segment LCD, (🔶 the routine that sounds the error beep is not traced).
 
 | Error Code | Value in `[0x20000006]` | Condition in `fn_08005274` (`0x08005274`) | Root Cause & Producer Routine | Status |
 |---|---|---|---|---|
 | **`E0`** | `0xE0` | `[0x200000E8] == 2` (`0x0800527A`) | **Open / Disconnected NTC Thermistor:** Set by `fn_080096b4` (`0x080096CE`) when NTC ADC `[0x20000022] > 950` (`0x03B6`) for $> 10$ polling ticks (`~1.15 s`) | ✅ |
 | **`E1`** | `0xE1` | `[0x2000009A] == 1` (`0x08005282`) | **HV Capacitor Charge Failure:** Set by `fn_080040b4` (`0x080040B4`–`0x0800412E`) if the HV capacitor voltage `[0x20000080]` stays below `200` (`0xC8`) and fails to rise by at least `+10` ADC counts across `4` consecutive `0.5 s` intervals (`2.0 s` total) while charging | ✅ |
 | **`E2`** *(V1.x–V2.1)* / **Thermometer Icon** *(V2.2–V2.6)* | `[0x200000E8] == 1` *(pre-V2.2: `0xE2`; V2.2+: icon at `0x080088A0`)* | `[0x200000E8] == 1` or `[0x20000084] == 1` | **NTC Over-Temperature / Shorted Sensor (`[0x200000E8] = 1`):** Set by `fn_080096b4` (`0x080096EC`) when NTC ADC `[0x20000022] < 152` (`0x98`) for $> 10$ polling ticks (`~1.15 s`), calling `fn_080051cc` (`0x080051CC`). *(See §4.2 below for why V1.x–V2.1 boards display `E2` whereas V2.2–V2.6 blinks the thermometer icon.)* | ✅ |
-| **`E3`** | `0xE3` | `[0x200000C5] == 1` (`0x0800528A`) | **Hardware Over-Voltage / IGBT Fault Pin (`PA2`):** Set by `fn_0800b848` (`0x0800B848`–`0x0800B88A`) when `GPIOA` pin `PA2` (`0x50000010` bit 2) reads HIGH continuously for `200` main-loop ticks (`1.0 s`) while `[0x20000080] > 580` (`0x244`), triggering emergency dump `fn_08005850` | ✅ |
-| **`E9`** | `0xE9` | `[0x200000F6] != 0x7B` (`0x08005292`) | **Data EEPROM Check Byte Mismatch:** Set at boot if EEPROM validation byte `[0x200000F6]` (loaded from STM32L0 Data EEPROM `0x08080000` by `fn_08005020`) does not equal `0x7B` (`123`) | ✅ |
+| **`E3`** | `0xE3` | `[0x200000C5] == 1` (`0x0800528A`) | **Hardware Over-Voltage / IGBT Fault Pin (`PA2`):** Set by `fn_0800b848` (`0x0800B848`–`0x0800B88A`) when `GPIOA` pin `PA2` (`0x50000010` bit 2) reads HIGH on `200` checks in a row (`1.0 s`). While it is set, `fn_080057e0` holds `PA0` HIGH (`0x08005826`), as it does whenever charging is inhibited. 🔶 What `PA2` and `PA0` are wired to is inferred | ✅ |
+| **`E9`** | `0xE9` | `[0x200000F6] != 0x7B` (`0x08005292`) | **Data EEPROM Check Byte Mismatch:** Set at boot if EEPROM validation byte `[0x200000F6]` (loaded from STM32L0 Data EEPROM `0x08080000` by `fn_0800a104` through `fn_0800500c`) does not equal `0x7B` (`123`) | ✅ |
 
 ### 4.2 Why V1.x–V2.1 Units Display `E2` and V2.2–V2.6 Units Blink the Thermometer Icon
 A full instruction scan of `AD200 V2.6.dfu` confirms that `fn_08005274` loads `0xE0` (`0x0800529A`), `0xE1` (`0x0800529E`), `0xE3` (`0x080052A4`), and `0xE9` (`0x08005296`) — while `0xE2` does not appear anywhere in the V2.6 binary. Cross-referencing Godox's official `AD200_Firmware_Instructions_V2.6.pdf` release history explains why:
