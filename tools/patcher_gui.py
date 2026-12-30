@@ -13,15 +13,21 @@ Supports:
   4. Headless CLI mode (`--tier SR001|all`).
 """
 
+from __future__ import annotations  # tkinter may be missing; keep its names out of signatures
+
 import argparse
 import ctypes
 import os
 import subprocess
 import sys
-import tkinter as tk
-from tkinter import filedialog, messagebox
 from typing import Dict, List, Optional, Tuple
 import webbrowser
+
+try:
+    import tkinter as tk
+    from tkinter import filedialog, messagebox
+except ImportError:  # headless mode (--tier) works without Tk
+    tk = None
 
 TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
 if TOOLS_DIR not in sys.path:
@@ -543,6 +549,21 @@ class PatcherApp:
             sub_lbl.pack(fill=tk.X, padx=(24, 4), pady=(3, 0))
             recolor_widgets.append(sub_lbl)
 
+        if tier.risk:
+            risk_lbl = tk.Label(
+                card,
+                text=f"⚠  {tier.risk}",
+                font=("Segoe UI", 8),
+                fg=ACCENT_AMBER,
+                bg=BG_ROW,
+                anchor="w",
+                justify=tk.LEFT,
+                wraplength=600,
+                cursor="hand2",
+            )
+            risk_lbl.pack(fill=tk.X, padx=(24, 4), pady=(3, 0))
+            recolor_widgets.append(risk_lbl)
+
         if tier.requester_quote:
             quote_lbl = tk.Label(
                 card,
@@ -613,6 +634,12 @@ class PatcherApp:
             self._create_tier_card(tier)
 
         self._on_tier_selected()
+
+        # Fit the window to its content so the whole card is visible
+        self.root.update_idletasks()
+        cur_w = max(self.root.winfo_width(), 700)
+        height = min(max(self.root.winfo_reqheight(), 600), self.root.winfo_screenheight() - 80)
+        self.root.geometry(f"{cur_w}x{height}")
 
     def load_firmware_file(self, file_path: str) -> None:
         file_path = os.path.abspath(file_path.strip().strip('"'))
@@ -746,21 +773,26 @@ class PatcherApp:
 
 
 def run_cli(file_path: str, tier_arg: str, output_dir: Optional[str]) -> int:
+    """Headless build. Returns the exit status; problems are one line on stderr."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")  # e.g. a cp1252 console and a non-Latin file name
     print("[!] WARNING: SPECIAL REQUEST FIRMWARES ARE UNTESTED -- FLASH AT YOUR OWN PERIL!")
-    det = core.identify_firmware(file_path)
-    print(det.message)
-    if det.status != "oem_match" or det.model is None:
+    try:
+        det = core.identify_firmware(file_path)
+        if det.status != "oem_match" or det.model is None:
+            print(f"Error: {det.message}", file=sys.stderr)
+            return 1
+        print(det.message)
+
+        wanted = tier_arg.upper()
+        tier_keys = [t.tier_key for t in det.model.tiers] if wanted == "ALL" else [wanted]
+        for b in core.build_selected_tiers(file_path, det.model, tier_keys, output_dir):
+            print(f"[OK] {b.output_path}  (SHA-256 {b.sha256})")
+            print(f"     Warning: {b.tier.risk}")
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
         return 1
-
-    model = det.model
-    if tier_arg.upper() == "ALL":
-        tier_keys = [t.tier_key for t in model.tiers]
-    else:
-        tier_keys = [tier_arg.upper()]
-
-    built = core.build_selected_tiers(file_path, model, tier_keys, output_dir)
-    for b in built:
-        print(f"[OK] Verified {b.tier.output_filename} -> {b.output_path}")
     return 0
 
 
@@ -800,6 +832,10 @@ def main() -> None:
         if not args.firmware_file:
             parser.error("--tier requires a firmware_file path")
         sys.exit(run_cli(args.firmware_file, args.tier, args.output_dir))
+
+    if tk is None:
+        parser.error("the app window needs tkinter, which this Python lacks. "
+                     "Install it, or build without a window: FILE --tier SR001")
 
     enable_windows_high_dpi()
     root = create_root_window()

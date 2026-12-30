@@ -30,7 +30,7 @@ From [`r/Godox` comment `ph762sq`](https://www.reddit.com/r/Godox/comments/1x772
 
 ### What Disassembly of `AD200 V2.6.dfu` Revealed
 
-Full static disassembly ([`AD200/disasm/AD200_V2.6.asm`](AD200/disasm/AD200_V2.6.asm)) and reverse engineering ([`FINDINGS.md`](FINDINGS.md)) uncovered the exact mechanism behind this failure:
+Static disassembly ([`AD200/disasm/AD200_V2.6.asm`](AD200/disasm/AD200_V2.6.asm)) and reverse engineering ([`FINDINGS.md`](FINDINGS.md)) uncovered the exact mechanism behind this failure:
 
 1. **1.1-Second Boot Trip (`fn_080096b4` at `0x080096B4`):**
    * Every `100 ms` (`20` main-loop ticks of `5.0 ms`), `fn_08009720` calls `fn_080096b4`, which inspects the 10-bit filtered ADC reading at `[0x20000022]` (`ADC_IN11` on pin `PC1` — the physical NTC thermistor divider).
@@ -67,7 +67,7 @@ Full static disassembly ([`AD200/disasm/AD200_V2.6.asm`](AD200/disasm/AD200_V2.6
 
 ## 4. How to Build & Flash `SR001`
 
-Because official Godox firmware binaries are copyrighted by Godox Photo Equipment Co., Ltd., this repository distributes **open-source patchers and disassembly documentation only** — no `.dfu` or `.bin` files are hosted in the repository.
+Because official Godox firmware binaries are copyrighted by Godox Photo Equipment Co., Ltd., this repository distributes **open-source patchers and disassembly documentation only** — no `.dfu` or `.bin` files are hosted in the repository. The listing under `AD200/disasm/` is code-only: it leaves out instruction bytes and data, so no image can be rebuilt from it.
 
 ### Step 1: Download Official `AD200 V2.6.dfu` & Godox G2
 1. Download the official **Godox AD200 Firmware V2.6** archive (which contains `AD200 V2.6.dfu`) and the **Godox G2** firmware launcher from [Godox Firmware Downloads](https://www.godox.com/firmware-flash/).
@@ -78,14 +78,14 @@ Because official Godox firmware binaries are copyrighted by Godox Photo Equipmen
 1. Launch `GodoxFirmwarePatcher-Untested.exe` (Windows) or `GodoxFirmwarePatcher-Untested.app` (macOS), or run `python tools/patcher_gui.py`.
 2. Drag and drop `AD200 V2.6.dfu` into the window.
 3. Select **`SR001 · E2 / NTC Sensor Fault Bypass`** and click **Build Untested Patch**.
-4. Confirm the untested-hardware warning dialog. The patcher writes `AD200_V2.6_SR001_e2_ntc_bypass.dfu` alongside your original `.dfu` file and verifies both its DfuSe CRC32 and SHA-256 hash.
+4. Confirm the untested-hardware warning dialog. The patcher checks the SHA-256 of the finished image (which includes its DfuSe CRC32) and only then writes `AD200_V2.6_SR001_e2_ntc_bypass.dfu` alongside your original `.dfu` file.
 
 #### Option B: Command-Line Python Patcher (Zero Dependencies)
 ```bash
 # Run the AD200 model patcher directly:
 python AD200/patch.py "path/to/AD200 V2.6.dfu"
 
-# Or run the unified patcher in headless CLI mode:
+# Or run the unified patcher in headless CLI mode (works without tkinter):
 python tools/patcher_gui.py "path/to/AD200 V2.6.dfu" --tier SR001
 ```
 
@@ -103,13 +103,15 @@ python tools/patcher_gui.py "path/to/AD200 V2.6.dfu" --tier SR001
 
 | Path | Description |
 |---|---|
-| [`FINDINGS.md`](FINDINGS.md) | Comprehensive reverse-engineering audit of `AD200 V2.6.dfu` (DfuSe layout, STM32F0xx clock/timer tree, ADC channels, `E0`/`E1`/`E2`/`E3`/`E9` error logic, `fn_080096b4` NTC fault mechanism, and `fn_08007944` shot-counter tables) |
+| [`FINDINGS.md`](FINDINGS.md) | Comprehensive reverse-engineering audit of `AD200 V2.6.dfu` (DfuSe layout, STM32L0xx clock/timer tree, ADC channels, `E0`/`E1`/`E2`/`E3`/`E9` error logic, `fn_080096b4` NTC fault mechanism, and `fn_08007944` shot-counter tables) |
 | [`AD200/README.md`](AD200/README.md) | Model-specific technical documentation and exact byte-patch tables for the Godox AD200 (`V2.6`) |
 | [`AD200/patch.py`](AD200/patch.py) | Standalone zero-dependency Python 3 patcher for `AD200 V2.6.dfu` (`SR001`) |
-| [`AD200/disasm/`](AD200/disasm/) | Full Capstone ARM Cortex-M0 disassembly (`AD200_V2.6.asm`), function table (`AD200_V2.6.functions.csv`), and string table (`AD200_V2.6.strings.txt`) |
+| [`AD200/disasm/`](AD200/disasm/) | Code-only Capstone ARM Cortex-M0 disassembly (`AD200_V2.6.asm`), function table (`AD200_V2.6.functions.csv`), and string table (`AD200_V2.6.strings.txt`) |
 | [`tools/disasm.py`](tools/disasm.py) | Recursive-descent ARM Thumb-2 / Cortex-M0 disassembler with automatic STMicroelectronics DfuSe (`.dfu`) container unwrapping and Keil `__ARM_common_switch8` jump-table recovery |
 | [`tools/fwversion.py`](tools/fwversion.py) | `SR#` Special Request registry, filename formatting, and DfuSe suffix CRC32 calculation/verification |
+| [`tools/patchlib.py`](tools/patchlib.py) | Checked byte edits, safe file writing, and the command line of the standalone `patch.py` |
 | [`tools/patcher_core.py`](tools/patcher_core.py) | Shared SHA-256 verification and build engine |
 | [`tools/patcher_gui.py`](tools/patcher_gui.py) | Cross-platform Tkinter Drag-and-Drop GUI + headless CLI (`--tier SR001`) |
 | [`tools/build_executable.py`](tools/build_executable.py) | PyInstaller build script for Windows (`.exe`) and macOS (`.app`) bundles |
+| [`tests/`](tests/) | Tests (`python -m unittest discover tests`); the full SHA-256 check runs where the official `.dfu` is present |
 | [`tools/README.md`](tools/README.md) | Documentation for the reverse-engineering and patching toolchain |

@@ -20,6 +20,7 @@ if TOOLS_DIR not in sys.path:
     sys.path.insert(0, TOOLS_DIR)
 
 import fwversion  # noqa: E402
+import patchlib  # noqa: E402
 
 
 def get_bundle_root() -> str:
@@ -39,7 +40,7 @@ class TierOption:
     output_filename: str   # e.g. "AD200_V2.6_SR001_e2_ntc_bypass.dfu"
     expected_sha256: str   # Verified target SHA-256 of the patched image
     summary: str           # Concise modification summary
-    details: str           # Short tag
+    risk: str              # What protection the patch takes away; shown before building
     requester_url: str = ""
     requester_quote: str = ""
 
@@ -87,7 +88,10 @@ MODEL_SPECS: Tuple[ModelSpec, ...] = (
                     "Bypasses NTC thermistor polling (fn_080096b4) to stop false E2 / E0 "
                     "thermal lockouts 1.1s after power-on · Stock shot-counter protection"
                 ),
-                details="LCD: S-2.6 · NTC bypass",
+                risk=(
+                    "Turns off the physical temperature sensor check. Only the stock shot counter still "
+                    "protects the flash, and it restarts from zero at every power-on."
+                ),
                 requester_url=fwversion.SPECIAL_REQUESTS["SR001"]["requester_url"],
                 requester_quote=fwversion.SPECIAL_REQUESTS["SR001"]["requester_quote"],
             ),
@@ -200,7 +204,6 @@ class BuiltOutput:
     tier: TierOption
     output_path: str
     sha256: str
-    verified: bool
 
 
 def build_selected_tiers(
@@ -211,51 +214,57 @@ def build_selected_tiers(
 ) -> List[BuiltOutput]:
     """
     Build one or more Special Request (`SR#`) firmware images from a verified OEM base image.
-    Writes output `.dfu`/`.bin` files to `output_dir` (defaults to the directory of `source_file_path`)
-    and verifies the resulting SHA-256 against `TierOption.expected_sha256`.
+    Every image is checked against `TierOption.expected_sha256` before anything is written to
+    `output_dir` (defaults to the directory of `source_file_path`).
     """
     with open(source_file_path, "rb") as f:
-        base_data = bytearray(f.read())
+        base_data = f.read()
 
     if len(base_data) != model.expected_size:
         raise ValueError(
             f"Size mismatch for {model.display_name}: expected {model.expected_size} bytes, got {len(base_data)}"
         )
 
-    actual_sha = hashlib.sha256(base_data).hexdigest()
+    actual_sha = patchlib.sha256(base_data)
     if actual_sha != model.expected_sha256:
         raise ValueError(
             f"SHA-256 mismatch for {model.display_name}: expected {model.expected_sha256}, got {actual_sha}"
         )
 
+    tier_map = {t.tier_key: t for t in model.tiers}
+    for key in tier_keys:
+        if key not in tier_map:
+            raise ValueError(
+                f"Special Request {key} is not available for {model.display_name} {model.base_version_display} "
+                f"(available: {', '.join(tier_map)})"
+            )
+
     if output_dir is None:
         output_dir = os.path.dirname(os.path.abspath(source_file_path))
 
-    os.makedirs(output_dir, exist_ok=True)
+    # Build and verify everything in memory first: a wrong image must never reach the disk.
     patcher_mod = _load_model_patcher(model.model_id)
-
-    tier_map = {t.tier_key: t for t in model.tiers}
-    results: List[BuiltOutput] = []
-
+    images: List[Tuple[TierOption, str, bytes]] = []
     for key in tier_keys:
-        if key not in tier_map:
-            raise ValueError(f"Special Request '{key}' is not supported on {model.display_name}")
         tier_opt = tier_map[key]
-        out_hash = patcher_mod.build_profile(base_data, key, output_dir)
-        out_path = os.path.join(output_dir, tier_opt.output_filename)
-        verified = (out_hash == tier_opt.expected_sha256)
-        if not verified:
+        image = patcher_mod.build_image(base_data, model.base_version_str, key)
+        out_hash = patchlib.sha256(image)
+        if out_hash != tier_opt.expected_sha256:
             raise RuntimeError(
                 f"Output SHA-256 verification failed for {tier_opt.output_filename}: "
-                f"expected {tier_opt.expected_sha256}, got {out_hash}"
+                f"expected {tier_opt.expected_sha256}, got {out_hash}. "
+                f"No {model.display_name} {model.base_version_display} build was written."
             )
-        results.append(
-            BuiltOutput(
-                tier=tier_opt,
-                output_path=out_path,
-                sha256=out_hash,
-                verified=verified,
-            )
-        )
+        out_path = os.path.join(output_dir, tier_opt.output_filename)
+        if os.path.exists(out_path) and os.path.samefile(out_path, source_file_path):
+            raise ValueError(f"{out_path} is the official image itself and would be overwritten. "
+                             "Rename it or choose another output folder.")
+        images.append((tier_opt, out_path, image))
+
+    os.makedirs(output_dir, exist_ok=True)
+    results: List[BuiltOutput] = []
+    for tier_opt, out_path, image in images:
+        patchlib.write_atomic(out_path, image)
+        results.append(BuiltOutput(tier=tier_opt, output_path=out_path, sha256=tier_opt.expected_sha256))
 
     return results

@@ -12,7 +12,7 @@
 | **Boot LCD version readout** | Hold **`MODE`** while turning power **ON**: stock displays `U-2.6`; **`SR001` displays `S-2.6`** |
 | **Flashing utility** | **Godox G2** (STMicroelectronics DfuSe `.dfu` format) |
 | **Patcher** | [`patch.py`](patch.py) · Full audit: [`../FINDINGS.md`](../FINDINGS.md) |
-| **Disassembly artifacts** | [`disasm/AD200_V2.6.asm`](disasm/AD200_V2.6.asm) · [`disasm/AD200_V2.6.functions.csv`](disasm/AD200_V2.6.functions.csv) · [`disasm/AD200_V2.6.strings.txt`](disasm/AD200_V2.6.strings.txt) |
+| **Disassembly artifacts** | [`disasm/AD200_V2.6.asm`](disasm/AD200_V2.6.asm) (code-only) · [`disasm/AD200_V2.6.functions.csv`](disasm/AD200_V2.6.functions.csv) · [`disasm/AD200_V2.6.strings.txt`](disasm/AD200_V2.6.strings.txt) |
 
 ---
 

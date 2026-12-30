@@ -13,6 +13,7 @@ Outputs:
 
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -26,6 +27,13 @@ MODEL_DIRS = [
 ]
 
 
+def app_version() -> str:
+    """Release version from the tag being built (v1.2.3 -> 1.2.3), else a development version."""
+    ref = os.environ.get("GITHUB_REF", "")
+    match = re.fullmatch(r"refs/tags/v(\d+(?:\.\d+){0,2})", ref)
+    return match[1] if match else "0.0.0"
+
+
 def patch_macos_info_plist(app_bundle_path: str) -> None:
     """Configure macOS Info.plist so Finder allows dragging .dfu/.bin files onto the .app."""
     plist_path = os.path.join(app_bundle_path, "Contents", "Info.plist")
@@ -36,7 +44,7 @@ def patch_macos_info_plist(app_bundle_path: str) -> None:
         info = plistlib.load(f)
 
     info["CFBundleDisplayName"] = "Godox Special Request Patcher (Untested)"
-    info["CFBundleShortVersionString"] = "1.0.0"
+    info["CFBundleShortVersionString"] = app_version()
     info["NSHighResolutionCapable"] = True
     info["CFBundleDocumentTypes"] = [
         {
@@ -78,6 +86,8 @@ def main() -> int:
         TOOLS_DIR,
         "--hidden-import",
         "fwversion",
+        "--hidden-import",
+        "patchlib",
         "--hidden-import",
         "patcher_core",
     ]
